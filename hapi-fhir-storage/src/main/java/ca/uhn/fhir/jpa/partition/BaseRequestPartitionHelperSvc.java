@@ -308,10 +308,11 @@ public abstract class BaseRequestPartitionHelperSvc implements IRequestPartition
 
 		// If we previously fetched a resource from the DB, it already knows what
 		// partition it is from, so we don't need to figure out its partition again
-		// when writing to it
+		// when writing to it — unless a coordinated tenant migration is in progress.
 		RequestPartitionId existingPartitionId =
 				(RequestPartitionId) theResource.getUserData(Constants.RESOURCE_PARTITION_ID);
-		if (existingPartitionId != null) {
+		boolean partitionMigrationRequested = isPartitionMigrationRequested(theRequest);
+		if (existingPartitionId != null && !partitionMigrationRequested) {
 			existingPartitionId = validateAndNormalizePartition(existingPartitionId, theRequest, theResourceType);
 			return existingPartitionId;
 		}
@@ -344,7 +345,7 @@ public abstract class BaseRequestPartitionHelperSvc implements IRequestPartition
 				requestPartitionId,
 				Pointcut.STORAGE_PARTITION_IDENTIFY_CREATE,
 				Pointcut.STORAGE_PARTITION_IDENTIFY_ANY);
-		validatePartitionForCreate(requestPartitionId, theResourceType);
+		validatePartitionForCreate(requestPartitionId, theResourceType, theRequest);
 
 		RequestPartitionId resultRequestPartitionId =
 				validateAndNormalizePartition(requestPartitionId, requestDetails, theResourceType);
@@ -446,7 +447,8 @@ public abstract class BaseRequestPartitionHelperSvc implements IRequestPartition
 		return theResourceType != null && !isResourcePartitionable(theResourceType);
 	}
 
-	private void validatePartitionForCreate(RequestPartitionId theRequestPartitionId, String theResourceName) {
+	private void validatePartitionForCreate(
+			RequestPartitionId theRequestPartitionId, String theResourceName, @Nullable RequestDetails theRequest) {
 		if (theRequestPartitionId.hasPartitionIds()) {
 			validateSinglePartitionIdOrName(theRequestPartitionId.getPartitionIds());
 		}
@@ -464,7 +466,8 @@ public abstract class BaseRequestPartitionHelperSvc implements IRequestPartition
 				|| (theRequestPartitionId.hasPartitionNames()
 						&& !theRequestPartitionId.getPartitionNames().contains(JpaConstants.DEFAULT_PARTITION_NAME))) {
 
-			if (isResourceNonPartitionable(theResourceName)) {
+			if (isResourceNonPartitionable(theResourceName)
+					&& !isDedicatedTerminologyPartitionWrite(theResourceName, theRequest)) {
 				String msg = myFhirContext
 						.getLocalizer()
 						.getMessageSanitized(
@@ -523,5 +526,27 @@ public abstract class BaseRequestPartitionHelperSvc implements IRequestPartition
 
 	private static void logSubstitutingDefaultSystemRequestDetails() {
 		ourLog.trace("No RequestDetails present.  Using default SystemRequestDetails.");
+	}
+
+	private static boolean isPartitionMigrationRequested(@Nullable RequestDetails theRequest) {
+		if (theRequest == null) {
+			return false;
+		}
+		String[] values = theRequest.getHeaders("X-Tenant-Partition-Migrate");
+		return values != null && values.length > 0 && "true".equalsIgnoreCase(values[0]);
+	}
+
+	private static final String DEDICATED_TERMINOLOGY_PARTITION_KEY =
+			"ca.uhn.fhir.jpa.partition.lifecycle.PackageInstallPartitionContext.dedicatedTerminologyPartition";
+
+	private static boolean isDedicatedTerminologyPartitionWrite(
+			String theResourceName, @Nullable RequestDetails theRequest) {
+		if (theRequest == null) {
+			return false;
+		}
+		if (!"ValueSet".equals(theResourceName) && !"CodeSystem".equals(theResourceName)) {
+			return false;
+		}
+		return Boolean.TRUE.equals(theRequest.getUserData().get(DEDICATED_TERMINOLOGY_PARTITION_KEY));
 	}
 }

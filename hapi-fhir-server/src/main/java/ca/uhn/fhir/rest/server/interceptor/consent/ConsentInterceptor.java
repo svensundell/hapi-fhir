@@ -651,9 +651,28 @@ public class ConsentInterceptor {
 			}
 			if (theParameterMap.containsKey(Constants.PARAM_SUMMARY)
 					&& Arrays.stream(theParameterMap.get("_summary")).anyMatch("count"::equals)) {
+				int requestedCount = parseRequestedCountCap(theParameterMap);
+				if (requestedCount > 0 && requestedCount <= 10) {
+					return;
+				}
 				throw new InvalidRequestException(
 						Msg.code(2038) + Constants.PARAM_SUMMARY + "=count is not permitted on this server");
 			}
+		}
+	}
+
+	private int parseRequestedCountCap(Map<String, String[]> theParameterMap) {
+		if (!theParameterMap.containsKey(Constants.PARAM_COUNT)) {
+			return 0;
+		}
+		String[] countValues = theParameterMap.get(Constants.PARAM_COUNT);
+		if (countValues == null || countValues.length == 0) {
+			return 0;
+		}
+		try {
+			return Integer.parseInt(countValues[0]);
+		} catch (NumberFormatException ex) {
+			return 0;
 		}
 	}
 

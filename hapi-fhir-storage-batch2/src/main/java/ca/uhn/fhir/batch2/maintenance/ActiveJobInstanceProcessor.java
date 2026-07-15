@@ -218,6 +218,7 @@ public class ActiveJobInstanceProcessor {
 		String instanceId = theInstance.getInstanceId();
 		String currentStepId = jobWorkCursor.getCurrentStepId();
 		boolean canAdvance = canAdvanceGatedJob(theInstance);
+		Batch2LifecycleMaintenanceMetrics.getInstance().recordGatedAdvancementDecision(theInstance, canAdvance);
 		if (canAdvance) {
 			if (!jobWorkCursor.isFinalStep()) {
 				// all other gated job steps except for final steps - final steps does not need to be advanced
@@ -257,6 +258,8 @@ public class ActiveJobInstanceProcessor {
 
 		Set<WorkChunkStatusEnum> workChunkStatuses = myJobPersistence.getDistinctWorkChunkStatesForJobAndStep(
 				theInstance.getInstanceId(), currentGatedStepId);
+		Batch2LifecycleMaintenanceMetrics.getInstance()
+				.recordChunkStatusDistribution(theInstance.getJobDefinitionId(), workChunkStatuses);
 
 		if (workChunkStatuses.isEmpty()) {
 			// no work chunks = no output
@@ -266,7 +269,19 @@ public class ActiveJobInstanceProcessor {
 		}
 
 		// all workchunks for the current step are in COMPLETED -> proceed.
-		return workChunkStatuses.equals(Set.of(WorkChunkStatusEnum.COMPLETED));
+		// Errored chunks that exhausted retries should not block downstream gated steps.
+		if (workChunkStatuses.equals(Set.of(WorkChunkStatusEnum.COMPLETED))) {
+			return true;
+		}
+		boolean noActiveChunks = workChunkStatuses.stream()
+				.noneMatch(s -> s == WorkChunkStatusEnum.QUEUED
+						|| s == WorkChunkStatusEnum.READY
+						|| s == WorkChunkStatusEnum.GATE_WAITING
+						|| s == WorkChunkStatusEnum.IN_PROGRESS
+						|| s == WorkChunkStatusEnum.POLL_WAITING);
+		boolean onlyCompletedOrErrored = workChunkStatuses.stream()
+				.allMatch(s -> s == WorkChunkStatusEnum.COMPLETED || s == WorkChunkStatusEnum.ERRORED);
+		return noActiveChunks && onlyCompletedOrErrored;
 	}
 
 	protected PagingIterator<WorkChunkMetadata> getReadyChunks() {
