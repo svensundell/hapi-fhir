@@ -42,6 +42,8 @@ import ca.uhn.fhir.jpa.dao.validation.SearchParameterDaoValidator;
 import ca.uhn.fhir.jpa.model.config.PartitionSettings;
 import ca.uhn.fhir.jpa.model.entity.NpmPackageVersionEntity;
 import ca.uhn.fhir.jpa.packages.loader.PackageResourceParsingSvc;
+import ca.uhn.fhir.jpa.partition.lifecycle.CrossPartitionLifecycleCoordinator;
+import ca.uhn.fhir.jpa.partition.lifecycle.PackageInstallPartitionContext;
 import ca.uhn.fhir.jpa.packages.util.PackageUtils;
 import ca.uhn.fhir.jpa.searchparam.SearchParameterMap;
 import ca.uhn.fhir.jpa.searchparam.registry.ISearchParamRegistryController;
@@ -178,6 +180,9 @@ public class PackageInstallerSvcImpl implements IPackageInstallerSvc {
 	@Autowired
 	private DependencyManager myDependencyManager;
 
+	@Autowired(required = false)
+	private CrossPartitionLifecycleCoordinator myLifecycleCoordinator;
+
 	/**
 	 * Constructor
 	 */
@@ -257,6 +262,13 @@ public class PackageInstallerSvcImpl implements IPackageInstallerSvc {
 								== PackageInstallationSpec.InstallModeEnum.INSTALL_ONLY) {
 					mySearchParamRegistryController.withDeferredRebuild(() -> {
 						try {
+							if (myPartitionSettings.isPartitioningEnabled() && myLifecycleCoordinator != null) {
+								RequestDetails requestDetails = createRequestDetails();
+								myLifecycleCoordinator.preparePackageInstall(
+										theInstallationSpec,
+										requestDetails,
+										requestDetails.getRequestPartitionId());
+							}
 							installPackage(npmPackage, theInstallationSpec, retVal);
 
 							if (theInstallationSpec.getInstallMode()
@@ -319,9 +331,23 @@ public class PackageInstallerSvcImpl implements IPackageInstallerSvc {
 		ourLog.info("Installing package: {}#{}", name, version);
 		Map<String, EnumMap<InstallResultEnum, Integer>> installCounts = new HashMap<>();
 
-		List<IBaseResource> resources = collectResources(npmPackage, theInstallationSpec);
-		for (IBaseResource next : resources) {
-			installResourceFromPackage(next, theInstallationSpec, theOutcome, installCounts, name, version);
+		Set<String> allFolders = new HashSet<>(theInstallationSpec.getAdditionalResourceFolders());
+		allFolders.add(PackageResourceParsingSvc.DEFAULT_PACKAGE_FOLDER);
+		for (String folder : allFolders) {
+			PackageInstallPartitionContext.beginInstallFromFolder(folder, null);
+			try {
+				List<String> installTypes =
+						theInstallationSpec.getInstallResourceTypes().isEmpty()
+								? DEFAULT_INSTALL_TYPES
+								: theInstallationSpec.getInstallResourceTypes();
+				List<IBaseResource> resources = myPackageResourceParsingSvc.parseResourcesOfTypesFromFolder(
+						installTypes, folder, npmPackage);
+				for (IBaseResource next : resources) {
+					installResourceFromPackage(next, theInstallationSpec, theOutcome, installCounts, name, version);
+				}
+			} finally {
+				PackageInstallPartitionContext.endInstall();
+			}
 		}
 
 		if (theInstallationSpec.isDryRun()) {
@@ -354,6 +380,15 @@ public class PackageInstallerSvcImpl implements IPackageInstallerSvc {
 		installCounts.forEach((type, counts) -> {
 			counts.forEach((result, count) -> ourLog.info("-- {} {} resources of type {}", result, count, type));
 		});
+
+		if (myLifecycleCoordinator != null && myPartitionSettings.isPartitioningEnabled()) {
+			int totalResources = installCounts.values().stream()
+					.flatMap(m -> m.values().stream())
+					.mapToInt(Integer::intValue)
+					.sum();
+			myLifecycleCoordinator.finalizePackageInstall(
+					theInstallationSpec, totalResources, createRequestDetails());
+		}
 	}
 
 	List<IBaseResource> collectResources(NpmPackage theNpmPackage, PackageInstallationSpec theInstallationSpec) {
@@ -1211,6 +1246,16 @@ public class PackageInstallerSvcImpl implements IPackageInstallerSvc {
 		FhirTerser terser = myFhirContext.newTerser();
 		IBase identifier = (IBase) terser.getSingleValueOrNull(theResource, "identifier");
 		if (identifier == null) {
+			if (PackageInstallPartitionContext.isInstallingFromAdditionalFolder()) {
+				String resourceId = terser.getSinglePrimitiveValueOrNull(theResource, "id");
+				if (resourceId != null && !resourceId.isBlank()) {
+					ourLog.debug(
+							"Example resource {} in folder {} has no identifier; using resource id for lookup",
+							theResource.fhirType(),
+							PackageInstallPartitionContext.getCurrentFolderName());
+					return new TokenParam("urn:ietf:rfc:3986", resourceId);
+				}
+			}
 			throw new ImplementationGuideInstallationException(Msg.code(1292) + missingUrlOrIdentifierError);
 		}
 		String identifierValue = terser.getSinglePrimitiveValue(identifier, "value")

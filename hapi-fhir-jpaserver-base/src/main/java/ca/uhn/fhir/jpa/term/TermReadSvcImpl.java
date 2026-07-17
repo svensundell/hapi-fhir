@@ -539,6 +539,23 @@ public class TermReadSvcImpl implements ITermReadSvc {
 		 * ValueSet exists in pre-expansion database, but pre-expansion is not yet complete so perform in-memory expansion
 		 */
 		TermValueSet termValueSet = optionalTermValueSet.get();
+		if (termValueSet.getExpansionStatus() == TermValueSetPreExpansionStatusEnum.EXPANSION_IN_PROGRESS) {
+			long conceptCount = myValueSetConceptDao.countByTermValueSet(termValueSet);
+			if (conceptCount > 0) {
+				ourLog.debug(
+						"ValueSet {} expansion in progress with {} persisted concepts; serving partial pre-expansion",
+						getValueSetInfo(theValueSetToExpand),
+						conceptCount);
+				expandConcepts(
+						theExpansionOptions,
+						theAccumulator,
+						termValueSet,
+						theFilter,
+						theAdd,
+						myHibernatePropertiesProvider.isOracleDialect());
+				return;
+			}
+		}
 		if (termValueSet.getExpansionStatus() != TermValueSetPreExpansionStatusEnum.EXPANDED) {
 			String msg = myContext
 					.getLocalizer()
