@@ -700,12 +700,34 @@ public class TermValueSetStorageSvcImpl implements ITermValueSetStorageSvc {
 				termValueSet.setExpansionStatus(TermValueSetPreExpansionStatusEnum.NOT_EXPANDED);
 				termValueSet.setExpansionTimestamp(null);
 				myEntityManager.merge(termValueSet);
+				scheduleProactiveReExpansionAfterInvalidation(termValueSet);
 			}
 
 			afterValueSetExpansionStatusChange();
 
 			return affectedValueSets.size();
 		});
+	}
+
+	/**
+	 * Proactively queue re-expansion after CodeSystem-driven invalidation so tenant
+	 * partitions receive refreshed terminology without waiting for a manual trigger.
+	 */
+	private void scheduleProactiveReExpansionAfterInvalidation(TermValueSet theTermValueSet) {
+		if (!myStorageSettings.isPreExpandValueSets() || !myStorageSettings.isEnableTaskPreExpandValueSets()) {
+			return;
+		}
+		JobInstanceStartRequest startRequest = new JobInstanceStartRequest();
+		startRequest.setJobDefinitionId(PreExpandValueSetJobAppCtx.JOB_ID_PRE_EXPAND_VALUESET);
+		PreExpandValueSetParameters parameters = new PreExpandValueSetParameters();
+		parameters.setUrl(theTermValueSet.getUrl());
+		parameters.setVersion(theTermValueSet.getVersion());
+		startRequest.setParameters(parameters);
+		ourLog.info(
+				"Queueing proactive pre-expansion for ValueSet[url={}, version={}] after CodeSystem invalidation",
+				parameters.getUrl(),
+				parameters.getVersion());
+		myJobCoordinator.startInstance(null, startRequest);
 	}
 
 	public void markValueSetAsFailedToExpand(String theUrl, String theVersion, String theFailureMessage) {

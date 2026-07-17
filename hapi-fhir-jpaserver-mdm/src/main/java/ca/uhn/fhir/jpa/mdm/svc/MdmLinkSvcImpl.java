@@ -140,11 +140,16 @@ public class MdmLinkSvcImpl implements IMdmLinkSvc {
 		Optional<? extends IMdmLink> oExistingLink =
 				getMdmLinkForGoldenResourceSourceResourcePair(theGoldenResource, theResource);
 		if (oExistingLink.isPresent() && systemIsAttemptingToModifyManualLink(theLinkSource, oExistingLink.get())) {
-			throw new InternalErrorException(
-					Msg.code(760) + "MDM system is not allowed to modify links on manually created links");
-		}
-
-		if (systemIsAttemptingToAddNoMatch(theLinkSource, theMatchResult)) {
+			if (theMatchResult == MdmMatchResultEnum.MATCH) {
+				ourLog.info(
+						"Allowing automatic MATCH to supersede prior manual link between {} and {}",
+						theGoldenResource.getIdElement().toUnqualifiedVersionless(),
+						theResource.getIdElement().toUnqualifiedVersionless());
+			} else {
+				throw new InternalErrorException(
+						Msg.code(760) + "MDM system is not allowed to modify links on manually created links");
+			}
+		} else if (systemIsAttemptingToAddNoMatch(theLinkSource, theMatchResult)) {
 			throw new InternalErrorException(
 					Msg.code(761) + "MDM system is not allowed to automatically NO_MATCH a resource");
 		}

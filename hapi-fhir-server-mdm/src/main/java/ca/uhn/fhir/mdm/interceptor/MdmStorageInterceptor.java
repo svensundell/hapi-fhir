@@ -436,7 +436,11 @@ public class MdmStorageInterceptor implements IMdmStorageInterceptor {
 	 * We assume that if we have RequestDetails, then this was an HTTP request and not an internal one.
 	 */
 	private boolean isInternalRequest(RequestDetails theRequestDetails) {
-		return theRequestDetails == null || theRequestDetails instanceof SystemRequestDetails;
+		if (theRequestDetails == null || theRequestDetails instanceof SystemRequestDetails) {
+			return true;
+		}
+		String[] lifecycleHeaders = theRequestDetails.getHeaders("X-Hapi-Lifecycle-Context");
+		return lifecycleHeaders != null && lifecycleHeaders.length > 0 && !lifecycleHeaders[0].isBlank();
 	}
 
 	private void forbidIfMdmManagedTagIsPresent(IBaseResource theResource) {

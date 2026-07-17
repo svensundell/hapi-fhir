@@ -415,6 +415,9 @@ public class AuthorizationInterceptor implements IRuleApplier {
 
 	@Hook(Pointcut.SERVER_INCOMING_REQUEST_PRE_HANDLED)
 	public void incomingRequestPreHandled(RequestDetails theRequest, Pointcut thePointcut) {
+		if (isLifecyclePreAuthorized(theRequest)) {
+			return;
+		}
 		IBaseResource inputResource = null;
 		IIdType inputResourceId = null;
 
@@ -738,5 +741,12 @@ public class AuthorizationInterceptor implements IRuleApplier {
 			theRequestDetails.getUserData().put(myRequestSeenResourcesKey, alreadySeenResources);
 		}
 		return alreadySeenResources;
+	}
+
+	private static boolean isLifecyclePreAuthorized(RequestDetails theRequest) {
+		if (theRequest == null) {
+			return false;
+		}
+		return Boolean.TRUE.equals(theRequest.getUserData().get("X-Hapi-Lifecycle-PreAuthorized"));
 	}
 }
